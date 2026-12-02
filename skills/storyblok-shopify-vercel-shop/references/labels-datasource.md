@@ -134,3 +134,10 @@ Verified against Storyblok's docs:
 - Content Delivery API: `GET /v2/cdn/datasource_entries?datasource=<slug>&dimension=<code>&per_page=1000&page=<n>&token=<token>`; returns `datasource_entries[{ id, name, value, dimension_value }]` and `cv`. `per_page` max is 1000; there is no `version` parameter. Without `cv` the CDN redirects to the current cache version. ([entries](https://www.storyblok.com/docs/api/content-delivery/v2/datasources/retrieve-multiple-datasource-entries), [pagination](https://www.storyblok.com/docs/api/content-delivery/v2#pagination), [caching](https://www.storyblok.com/docs/concepts/caching))
 - Management API: `GET/POST /v1/spaces/:space_id/datasources` (`{ datasource: { name, slug } }`), `PUT /datasources/:id` with `dimensions_attributes: [{ name, entry_value }]` to add a dimension; `GET /datasource_entries?datasource_id=<id>[&dimension=<dimension_id>]`, `POST /datasource_entries` (`{ datasource_entry: { datasource_id, name, value } }`), `PUT /datasource_entries/:id` (`{ datasource_entry: { name, value, dimension_value }, dimension_id }` for a dimension value). ([datasources](https://www.storyblok.com/docs/api/management/datasources/), [entries](https://www.storyblok.com/docs/api/management/datasource-entries/))
 - Webhooks: payload actions `entries_updated`, `entries_deleted` with `datasource_slug`; MAPI trigger `datasource.entries_updated`. ([webhooks](https://www.storyblok.com/docs/concepts/webhooks), [webhook object](https://www.storyblok.com/docs/api/management/webhooks/the-webhook-object))
+
+## Verified against a live space (December 2026)
+
+- Entry names with dots (`cart.title`) are stored and returned unchanged by the Management and Delivery APIs.
+- `PUT /datasources/:id` with only the new dimension in `dimensions_attributes` adds it and keeps existing dimensions; writing `dimension_value` needs `dimension_id`.
+- `GET /webhook_endpoints/allowed_actions` lists both `datasource.entries_updated` and `datasource.entries_deleted`.
+- Saved entries are served immediately with both the preview and the public token; the CDN cache version changes on every edit.
