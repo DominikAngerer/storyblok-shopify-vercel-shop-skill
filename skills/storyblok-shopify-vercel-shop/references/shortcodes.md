@@ -32,7 +32,8 @@ Format prices with the template's money helpers and drop whole cents ("$70", not
 
 Resolve with `resolveShortcodes(value)` (only calls Shopify when the content contains a shortcode or a `shipping_rates` block):
 
-- announcement bar and other `site_config` copy (cart, product info rows)
+- announcement bar and other `site_config` copy (product info rows)
+- labels (`getLabels()` resolves them, e.g. a bag hint "Free shipping over {free_shipping_threshold}"; [labels-datasource.md](labels-datasource.md))
 - `rich_text` sections, doc pages (every text field, FAQ, callouts, size table notes, shipping rates headline/note)
 - story metadata (`seo_title`, `seo_description`)
 - Markdown mirrors and `/llms.txt`

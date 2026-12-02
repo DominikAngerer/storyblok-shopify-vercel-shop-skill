@@ -11,12 +11,15 @@ Send a signed test webhook (hex HMAC-SHA1 of the raw body in "webhook-signature"
 Usage:
   node storyblok-send-webhook.mjs <base-url> <full_slug> [--bad | --unsigned] [--action=published]
   node storyblok-send-webhook.mjs <base-url> --all-policies
+  node storyblok-send-webhook.mjs <base-url> --datasource labels [--dimension de] [--action=entries_deleted]
 
 Flags:
   --bad            Sign with a wrong secret (expect 401).
   --unsigned       Send without a signature (expect 401).
   --action=<a>     Payload action (default: published).
   --all-policies   Send one webhook per published help/ and legal/ doc_page that maps to a Shopify policy.
+  --datasource <s> Send a datasource event (default action entries_updated) for datasource slug <s>.
+  --dimension <d>  With --datasource: include dimension { value: <d> } like a single-dimension edit.
   --path <p>       Route path (default: /api/storyblok/webhook).
   --root <dir>     Project root holding .env.local.
 
@@ -28,19 +31,46 @@ Local dev with a self-signed certificate: prefix NODE_TLS_REJECT_UNAUTHORIZED=0 
 
 await run(USAGE, async (argv) => {
   const [base, ...rest] = argv;
-  const slug = rest.find((arg) => !arg.startsWith("--") && arg !== flagValue(argv, "--path"));
+  const valueFlags = ["--path", "--datasource", "--dimension"].map((flag) => flagValue(argv, flag));
+  const slug = rest.find((arg) => !arg.startsWith("--") && !valueFlags.includes(arg));
   const flags = new Set(rest.filter((arg) => arg.startsWith("--")));
-  const action = [...flags].find((f) => f.startsWith("--action="))?.split("=")[1] ?? "published";
+  const datasource = flagValue(argv, "--datasource");
+  const action =
+    [...flags].find((f) => f.startsWith("--action="))?.split("=")[1] ?? (datasource ? "entries_updated" : "published");
   const routePath = flagValue(argv, "--path") ?? "/api/storyblok/webhook";
 
-  if (!base?.startsWith("http") || (!slug && !flags.has("--all-policies"))) {
+  if (!base?.startsWith("http") || (!slug && !datasource && !flags.has("--all-policies"))) {
     console.error(USAGE.trim());
     process.exitCode = 1;
     return;
   }
+  const sign = (body, secret) => createHmac("sha1", secret).update(body).digest("hex");
+
+  async function post(body, name) {
+    const headers = { "Content-Type": "application/json" };
+    if (!flags.has("--unsigned")) {
+      headers["webhook-signature"] = sign(body, flags.has("--bad") ? "wrong-secret" : process.env.STORYBLOK_WEBHOOK_SECRET);
+    }
+    const res = await fetch(new URL(routePath, base), { body, headers, method: "POST" });
+    console.log(name, res.status, await res.text());
+  }
+
+  if (datasource) {
+    requireEnv("STORYBLOK_SPACE_ID", "STORYBLOK_WEBHOOK_SECRET");
+    const dimension = flagValue(argv, "--dimension");
+    const body = JSON.stringify({
+      action,
+      datasource_slug: datasource,
+      space_id: Number(spaceId()),
+      text: `The datasource entry test has been ${action === "entries_deleted" ? "deleted" : "saved"}.`,
+      ...(dimension ? { dimension: { id: 0, value: dimension } } : {}),
+    });
+    await post(body, `datasource:${datasource}`);
+    return;
+  }
+
   requireEnv("STORYBLOK_PUBLIC_TOKEN", "STORYBLOK_SPACE_ID", "STORYBLOK_WEBHOOK_SECRET");
   const token = process.env.STORYBLOK_PUBLIC_TOKEN;
-  const sign = (body, secret) => createHmac("sha1", secret).update(body).digest("hex");
 
   async function send(story) {
     const body = JSON.stringify({
@@ -51,12 +81,7 @@ await run(USAGE, async (argv) => {
       story_uuid: story.uuid,
       text: `The user x ${action} the Story ${story.name} (${story.full_slug})`,
     });
-    const headers = { "Content-Type": "application/json" };
-    if (!flags.has("--unsigned")) {
-      headers["webhook-signature"] = sign(body, flags.has("--bad") ? "wrong-secret" : process.env.STORYBLOK_WEBHOOK_SECRET);
-    }
-    const res = await fetch(new URL(routePath, base), { body, headers, method: "POST" });
-    console.log(story.full_slug, res.status, await res.text());
+    await post(body, story.full_slug);
   }
 
   if (flags.has("--all-policies")) {

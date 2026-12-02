@@ -15,6 +15,7 @@ Hard-won lessons from building a production Storyblok + headless Shopify storefr
 - **The Visual Editor needs HTTPS**, also locally (`next dev --experimental-https` + mkcert).
 - **`renderContent` / live-edit Server Actions are public.** Validate input and refuse outside dev/draft mode.
 - **Build time has no draft mode.** `generateStaticParams`, sitemap, and `llms.txt` must read published stories only, and the catch-all needs a placeholder param when Storyblok returns nothing.
+- **Datasource entries are not versioned.** No draft/published state and no `version` parameter: an editor's save is live for every token at once, and the Visual Editor doesn't live-preview labels. The webhook action is `entries_updated`/`entries_deleted` (not `published`) with `datasource_slug`, so a route that only handles story payloads silently ignores label edits.
 - **Region hosts differ.** EU: `api.storyblok.com` (CDN) / `mapi.storyblok.com` (MAPI); US: `api-us.storyblok.com`; others `api-<region>.storyblok.com`. Asset hosts differ too (`a.storyblok.com`, `a-us.storyblok.com`, …); add them to `remotePatterns`.
 
 ## Shopify

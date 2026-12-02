@@ -6,6 +6,7 @@
 // Add to lib/cache-tags/index.ts:
 //   storyblok: "storyblok",
 //   storyblokStory: (fullSlug: string) => `storyblok:${fullSlug}`,
+//   storyblokDatasource: (slug: string) => `storyblok:datasource:${slug}`,   // labels (lib/labels/server.ts)
 import { cacheLife, cacheTag } from "next/cache";
 import { draftMode } from "next/headers";
 
@@ -28,12 +29,12 @@ export const CONFIG_SLUG = "config";
 // (a cross-site context) never sends it; local dev therefore always reads fresh drafts.
 const IS_DEV_PREVIEW = process.env.NODE_ENV === "development";
 
-function apiHost(): string {
+export function apiHost(): string {
   const region = (process.env.STORYBLOK_REGION ?? "eu") as StoryblokRegion;
   return API_HOSTS[region] ?? API_HOSTS.eu;
 }
 
-function accessToken(version: StoryblokVersion): string {
+export function accessToken(version: StoryblokVersion): string {
   const token =
     version === "draft"
       ? process.env.STORYBLOK_PREVIEW_TOKEN

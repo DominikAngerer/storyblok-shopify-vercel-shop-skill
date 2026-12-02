@@ -6,7 +6,7 @@ An [Agent Skill](https://agentskills.io) that teaches coding agents (Claude Code
 
 | Owner | Owns |
 | --- | --- |
-| **Storyblok** | Every page and section, navigation, announcement bar, footer, help and legal docs, product-page editorial, collection-page marketing, error and cart copy, with live Visual Editor preview |
+| **Storyblok** | Every page and section, navigation, announcement bar, footer, help and legal docs, product-page editorial, collection-page marketing (live Visual Editor preview), and UI microcopy such as buttons, empty states, and error texts (a labels datasource) |
 | **Shopify** (headless) | Catalog, prices, availability, cart, checkout, shipping rates, the policies shown at checkout |
 | **Next.js on Vercel** | Routing, caching with tag-based revalidation, Markdown mirrors, `/llms.txt`, sitemap, image loading |
 
@@ -15,7 +15,8 @@ Features the skill walks an agent through:
 - Storyblok content model as code, synced with a diffing, dry-run-first script (pages, global `site_config`, product and collection content, help/legal docs, sections, Shopify picker fields)
 - Storyblok fetch client with cache tags, draft mode, the Visual Editor bridge (`@storyblok/react` RSC preview), HTTPS dev, and a signed preview route
 - Shopify product and collection pickers (Storyblok's Shopify app) that always read live data by handle
-- Signed Storyblok webhook that revalidates exactly the changed pages and syncs legal pages into Shopify's policies
+- Signed Storyblok webhook that revalidates exactly the changed pages (and labels on datasource edits) and syncs legal pages into Shopify's policies
+- UI microcopy (buttons, empty and error states, aria labels) in a Storyblok `labels` datasource: typed keys with code fallbacks, cached server-side, placeholders and plurals, language dimensions, and a sync script that never overwrites editor changes
 - Shortcodes such as `{free_shipping_threshold}` that insert live Shopify shipping values into editor copy
 - Markdown mirror of every page (`<url>.md`), `/llms.txt`, and sitemap entries for agents and answer engines
 - WebMCP and UCP for agentic commerce, including the Storefront token injection a Headless-only catalog needs
@@ -72,7 +73,7 @@ skills/storyblok-shopify-vercel-shop/
 ├── SKILL.md              # workflow with checkpoints
 ├── agents/openai.yaml    # Codex display metadata
 ├── references/           # one file per step, plus gotchas
-├── scripts/              # dependency-free Node scripts (schema sync, webhook, Shopify checks)
+├── scripts/              # dependency-free Node scripts (schema and labels sync, webhook, Shopify checks)
 └── templates/            # starting-point code for the key files
 ```
 

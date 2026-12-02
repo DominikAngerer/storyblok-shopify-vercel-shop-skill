@@ -58,7 +58,8 @@ export default function contentModel({ define, fields, shopify }) {
     "Content types",
     "site_config",
     "Site config",
-    'Global settings: announcement bar, navigation, footer, error and cart copy. One story at slug "config"; never routable.',
+    'Global settings: announcement bar, navigation, footer, cart upsell. One story at slug "config"; never routable. ' +
+      "Short UI text (buttons, empty states, error pages) lives in the labels datasource, not here.",
     () => ({
       announcement: text("Announcement bar", {
         description: "Top banner. Shortcodes such as {free_shipping_threshold} insert live Shopify values.",
@@ -68,17 +69,13 @@ export default function contentModel({ define, fields, shopify }) {
       "tab-footer": tab("Footer", ["footer_tagline", "footer_columns"]),
       footer_tagline: text("Footer tagline"),
       footer_columns: bloks("Footer columns", ["footer_column"], { maximum: 5 }),
-      "tab-errors": tab("Error pages", ["not_found_headline", "not_found_text", "error_headline", "error_text"]),
-      not_found_headline: text("404 headline"),
-      not_found_text: textarea("404 text"),
-      error_headline: text("500 headline"),
-      error_text: textarea("500 text"),
-      "tab-cart": tab("Cart", ["cart_title", "cart_empty_text", "cart_upsell_collection"]),
-      cart_title: text("Cart title"),
-      cart_empty_text: textarea("Empty cart text", {
-        description: "Never type shipping amounts; use {free_shipping_threshold}.",
+      // Cart and error-page wording are labels (references/labels-datasource.md): cart.title, cart.empty,
+      // error.404.headline, ... Only structured settings stay in site_config.
+      "tab-cart": tab("Cart", ["cart_upsell_collection"]),
+      cart_upsell_collection: shopify("Upsell collection", {
+        description: "Products suggested in the bag. Bag texts are in Datasources → labels.",
+        kind: "collection",
       }),
-      cart_upsell_collection: shopify("Upsell collection", { kind: "collection" }),
     }),
     { is_nestable: false, is_root: true, preview_field: "announcement" },
   );
@@ -384,8 +381,6 @@ export async function seedStories({ blok, doc, link }) {
       content: {
         announcement: "Free shipping over {free_shipping_threshold}",
         component: "site_config",
-        error_headline: "Something went wrong",
-        error_text: "Please try again in a moment.",
         footer_columns: [
           blok("footer_column", {
             links: [
@@ -398,8 +393,6 @@ export async function seedStories({ blok, doc, link }) {
         footer_tagline: "",
         nav_cta: [],
         nav_links: [blok("nav_link", { label: "Shop", link: link("/collections/all") })],
-        not_found_headline: "Page not found",
-        not_found_text: "The page you're looking for doesn't exist.",
       },
       full_slug: "config",
       name: "Config",

@@ -32,6 +32,7 @@ Template: [../templates/lib/markdown/storyblok/index.ts](../templates/lib/markdo
 - Absolute links (`new URL(path, shopConfig.site.url)`), escaped text (`escapeMarkdown`).
 - Products: load with the same cached `get*` reads as the HTML (`loadStoryProducts`) so prices and availability match; list `- [Title](url): $price` and mark sold out.
 - Resolve shortcodes before rendering.
+- UI words (`Sold out`, `Add to bag`, error texts) come from the same labels as the HTML via `getLabels()`, with the same dimension ([labels-datasource.md](labels-datasource.md)); never re-type them in the renderer.
 - Images: alt text and captions, not bare URLs. Interactive or decorative sections (marquees, physics, motion) render their meaningful text or links only.
 - Doc pages: title, intro, "Last updated", body bloks (FAQ as `###` questions, tables as Markdown tables, `shipping_rates` as a live table), and links to sibling docs.
 

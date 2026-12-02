@@ -15,7 +15,9 @@ The content model is code: a JS module synced to Storyblok with `scripts/storybl
 
 ## Ownership rules
 
-- **Storyblok owns the experience**: pages and sections, nav, announcement bar, footer, help and legal docs, product-page editorial, collection-page marketing, error-page and cart copy. Never hard-code copy, menus, or links an editor should own; add a field.
+- **Storyblok owns the experience**: pages and sections, nav, announcement bar, footer, help and legal docs, product-page editorial, collection-page marketing, and UI microcopy. Never hard-code copy, menus, or links an editor should own.
+- **Structured or page-specific content → a field** in the content model (links, pickers, blocks, rich text, marketing copy).
+- **UI microcopy → the `labels` datasource** (buttons, empty and status states, aria labels, error-page and cart wording), with a default in code for every key. Don't add one `site_config` field per string. See [labels-datasource.md](labels-datasource.md).
 - **Shopify owns commerce facts**: titles of products, prices, variants, availability, currency, shipping rates and thresholds. Storyblok stores *references* (handles) and *copy*, never prices or rates. Use shortcodes for shipping facts in copy ([shortcodes.md](shortcodes.md)).
 
 ## Story layout
@@ -24,7 +26,7 @@ The content model is code: a JS module synced to Storyblok with `scripts/storybl
 | --- | --- | --- | --- |
 | `home` | `page` | `/` | |
 | any other slug | `page` / `doc_page` | `/<full_slug>` | via the catch-all route |
-| `config` | `site_config` | never (Visual Editor preview only) | global chrome, one story |
+| `config` | `site_config` | never (Visual Editor preview only) | global chrome (structured settings), one story |
 | `products/<handle>` | `product_content` | inside `/products/<handle>` | slug = Shopify product handle |
 | `collections/<handle>` | `collection_content` | inside `/collections/<handle>` | slug = Shopify collection handle |
 | `help/*`, `legal/*` | `doc_page` | `/help/*`, `/legal/*` | optional Shopify policy sync |
@@ -40,7 +42,7 @@ Groups matter: `page.body` accepts **any component in the "Sections" group** (`r
 | Name | Fields |
 | --- | --- |
 | `page` | `body` (Sections), `seo_title` (≤70), `seo_description` (≤160) |
-| `site_config` | `announcement`, `nav_links` (`nav_link` / `nav_dropdown` / `nav_products`), `nav_cta` (max 1), `footer_tagline`, `footer_columns` (max 5 `footer_column`), `not_found_headline/text`, `error_headline/text`, `cart_title`, `cart_empty_text`, `cart_upsell_collection` (collection picker) |
+| `site_config` | `announcement`, `nav_links` (`nav_link` / `nav_dropdown` / `nav_products`), `nav_cta` (max 1), `footer_tagline`, `footer_columns` (max 5 `footer_column`), `cart_upsell_collection` (collection picker). Structured settings only: cart, error-page, and other UI wording are [labels](labels-datasource.md) |
 | `product_content` | `product` (product picker), `headline`, `story` (richtext), `body` (Sections) |
 | `collection_content` | `collection` (collection picker), `eyebrow`, `headline`, `intro`, `image`, `promo_tiles` (`promo_tile`), `body` (Sections), SEO |
 | `doc_page` | `title`, `intro`, `last_updated`, `body` (`rich_text`, `faq_accordion`, `size_table`, `callout`, `shipping_rates`), `shopify_policy` (none/refund/shipping/privacy/terms/contact), SEO |
@@ -137,4 +139,5 @@ Never re-create a story to change it: new `_uid`s break Visual Editor references
 
 - **Search promotions**: a `search_promotion` content type in `search-promotions/*` (keywords, headline, text, links, image, active, priority). Load the published list once server-side (cached under the `storyblok` tag), match keywords in the browser, render one card above Shopify's results in the search menu and `/search`, and in `/search.md`. Shopify's search query and ranking stay untouched; the folder is unroutable except as a Visual Editor preview.
 - **Brand artwork**: upload artwork to a Storyblok asset folder (MAPI signed upload) and reference it via an `option` field preset mapped to asset URLs in code, instead of shipping it in `public/`.
-- **More global copy**: product-page info rows, cart trust row, 404 buttons: add fields to `site_config` rather than hard-coding.
+- **More global content**: structured pieces with links or icons (product-page info rows, cart trust row, 404 buttons) are bloks in `site_config`; their plain wording (`Free returns`, `Back to shop`) can be labels.
+- **Upgrading a space that still has `cart_title`, `cart_empty_text`, `not_found_*`, `error_*` in `site_config`**: the sync diff shows them as `-field`, and syncing removes their content from the editor. Copy the editors' current values into the label defaults (or straight into the datasource) first, run `storyblok-labels-sync.mjs`, switch the components to `label()`, then sync the trimmed model.

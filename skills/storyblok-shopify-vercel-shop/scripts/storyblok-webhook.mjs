@@ -17,11 +17,17 @@ Flags:
   --path      Route path on the site (default: /api/storyblok/webhook).
   --root      Project root holding .env.local.
 
+Events: story published/unpublished/deleted/moved and datasource.entries_updated
+        (+ datasource.entries_deleted when the space's allowed_actions lists it).
+
 Env: STORYBLOK_PERSONAL_ACCESS_TOKEN, STORYBLOK_SPACE_ID, STORYBLOK_REGION, STORYBLOK_WEBHOOK_SECRET
      (set the same STORYBLOK_WEBHOOK_SECRET on the deployment first).
 `;
 
-const ACTIONS = ["story.deleted", "story.moved", "story.published", "story.unpublished"];
+// datasource.entries_updated fires when an entry is saved or added (labels datasource → revalidate).
+const ACTIONS = ["datasource.entries_updated", "story.deleted", "story.moved", "story.published", "story.unpublished"];
+// Subscribed too when the space lists it in /webhook_endpoints/allowed_actions (needs admin/owner role).
+const OPTIONAL_ACTIONS = ["datasource.entries_deleted"];
 const redact = (webhook) => ({ ...webhook, secret: webhook.secret ? "[set]" : "" });
 
 await run(USAGE, async (args) => {
@@ -41,10 +47,16 @@ await run(USAGE, async (args) => {
   }
   requireEnv("STORYBLOK_WEBHOOK_SECRET");
 
+  const allowed = await mapi("GET", "/webhook_endpoints/allowed_actions")
+    .then((res) => new Set((res.allowed_actions ?? []).map((item) => (typeof item === "string" ? item : item.action))))
+    .catch(() => new Set());
+  const actions = [...ACTIONS, ...OPTIONAL_ACTIONS.filter((action) => allowed.has(action))].sort();
+
   const webhook_endpoint = {
-    actions: ACTIONS,
+    actions,
     activated: true,
-    description: "Revalidates Storyblok cache tags and mirrors doc_page stories with a shopify_policy into Shopify policies.",
+    description:
+      "Revalidates Storyblok cache tags (stories and datasources such as labels) and mirrors doc_page stories with a shopify_policy into Shopify policies.",
     endpoint: new URL(routePath, site).toString(),
     name,
     secret: process.env.STORYBLOK_WEBHOOK_SECRET,

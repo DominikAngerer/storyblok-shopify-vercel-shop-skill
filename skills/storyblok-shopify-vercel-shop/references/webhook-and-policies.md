@@ -19,9 +19,10 @@ Template: [../templates/app/api/storyblok/webhook/route.ts](../templates/app/api
 
 1. Reject with 503 when `STORYBLOK_WEBHOOK_SECRET` is unset.
 2. Read the **raw body** (`await request.text()`) and verify `webhook-signature` = hex `HMAC-SHA1(secret, body)` with `timingSafeEqual`. 401 on mismatch.
-3. Parse and validate the payload with zod (`action`, `full_slug`, `old_full_slug`, `story_id`, `space_id`).
-4. `revalidateTag("storyblok")` plus `storyblok:<full_slug>` and `storyblok:<old_full_slug>` (moves) with `{ expire: 0 }`.
-5. On `published`, run the policy sync (below). Return 502 if the sync fails so Storyblok's webhook log shows it.
+3. Parse and validate the payload with zod (`action`, `full_slug`, `old_full_slug`, `story_id`, `space_id`, `datasource_slug`, `dimension`).
+4. Story events: `revalidateTag("storyblok")` plus `storyblok:<full_slug>` and `storyblok:<old_full_slug>` (moves) with `{ expire: 0 }`.
+5. Datasource events (`entries_updated`, `entries_deleted`, with `datasource_slug`): revalidate only `storyblok:datasource:<datasource_slug>`, e.g. the [labels datasource](labels-datasource.md). All dimensions share the tag; the optional `dimension: { id, value }` (sent when only one dimension changed) isn't needed for that.
+6. On `published`, run the policy sync (below). Return 502 if the sync fails so Storyblok's webhook log shows it.
 
 Register it (after the deployment has the same secret):
 
@@ -32,7 +33,9 @@ node <skill>/scripts/storyblok-webhook.mjs https://<domain>
 node <skill>/scripts/storyblok-webhook.mjs --list
 ```
 
-Events: `story.published`, `story.unpublished`, `story.deleted`, `story.moved`. If a pre-launch gate is on, the webhook path must bypass it.
+Events: `story.published`, `story.unpublished`, `story.deleted`, `story.moved`, and `datasource.entries_updated` (an entry saved or added). Storyblok also sends `entries_deleted` payloads; the script subscribes `datasource.entries_deleted` when the space's `GET /webhook_endpoints/allowed_actions` lists it. If not, a deleted label keeps its cached value until the next label save or story publish; deleting keys is rare because code defaults cover them. If a pre-launch gate is on, the webhook path must bypass it.
+
+Datasource entries have no draft/published state, so an editor's save is live immediately and the webhook is the only thing that refreshes cached labels.
 
 ## Policy sync
 
@@ -52,6 +55,7 @@ Shopify shows its own policy pages at checkout (`/policies/*` on the Shopify dom
 node <skill>/scripts/storyblok-send-webhook.mjs https://localhost:3000 help/shipping              # 200, revalidated tags
 node <skill>/scripts/storyblok-send-webhook.mjs https://localhost:3000 help/shipping --bad        # 401
 node <skill>/scripts/storyblok-send-webhook.mjs https://localhost:3000 help/shipping --unsigned   # 401
+node <skill>/scripts/storyblok-send-webhook.mjs https://localhost:3000 --datasource labels         # 200, storyblok:datasource:labels
 node <skill>/scripts/storyblok-send-webhook.mjs https://<domain> --all-policies
 ```
 

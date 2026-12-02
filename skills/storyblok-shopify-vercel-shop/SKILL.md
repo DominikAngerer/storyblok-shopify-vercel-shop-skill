@@ -1,6 +1,6 @@
 ---
 name: storyblok-shopify-vercel-shop
-description: Set up a Storyblok-driven, headless Shopify storefront on Vercel's Next.js Shop template (vercel/shop). Storyblok owns pages, navigation, footer, help/legal docs, and product/collection marketing with live Visual Editor preview; Shopify runs headless (Headless channel only) for catalog, cart, and checkout. Covers content-model sync scripts, Shopify picker fields, cache-tag revalidation via a signed webhook, Storyblok-to-Shopify policy sync, live shipping shortcodes, Markdown mirrors and llms.txt, WebMCP/UCP, and image CDN loaders. Use this whenever the user wants to add Storyblok (or "a CMS", "visual editing", "editor-managed pages") to a vercel/shop or Next.js + Shopify Hydrogen storefront, connect Storyblok and Shopify, pick Shopify products in Storyblok, or build a headless Shopify shop with Storyblok on Vercel, even if they don't name the template.
+description: Set up a Storyblok-driven, headless Shopify storefront on Vercel's Next.js Shop template (vercel/shop). Storyblok owns pages, navigation, footer, help/legal docs, product/collection marketing, and UI microcopy (a labels datasource) with live Visual Editor preview; Shopify runs headless (Headless channel only) for catalog, cart, and checkout. Covers content-model sync scripts, Shopify picker fields, cache-tag revalidation via a signed webhook, Storyblok-to-Shopify policy sync, live shipping shortcodes, Markdown mirrors and llms.txt, WebMCP/UCP, and image CDN loaders. Use this whenever the user wants to add Storyblok (or "a CMS", "visual editing", "editor-managed pages") to a vercel/shop or Next.js + Shopify Hydrogen storefront, connect Storyblok and Shopify, pick Shopify products in Storyblok, or build a headless Shopify shop with Storyblok on Vercel, even if they don't name the template.
 ---
 
 # Storyblok + headless Shopify on vercel/shop
@@ -35,14 +35,14 @@ Work through the steps in order. Each ends with a checkpoint; don't move on unti
 4. **Wire Storyblok into the app.** Fetch client with cache tags `storyblok` / `storyblok:<full_slug>` and dev/draft logic, block registry, home + catch-all routes, Visual Editor bridge (`StoryblokPreview` with a draft-gated Server Action), HTTPS dev (`next dev --experimental-https`), and the signed draft route. Templates in `templates/`; read [references/app-wiring.md](references/app-wiring.md).
    Checkpoint: `https://localhost:3000/` renders `home`; editing in the Visual Editor updates live; unknown slugs 404.
 
-5. **Global layout from `site_config`.** Nav, header CTA, announcement bar, footer, error and cart copy read from the `config` story with fallbacks; `config` previews in the editor but never routes. See [references/app-wiring.md](references/app-wiring.md#global-layout-from-site_config).
-   Checkpoint: changing the nav in Storyblok changes the header.
+5. **Global layout from `site_config`, UI microcopy from labels.** Nav, header CTA, announcement bar, and footer read from the `config` story with fallbacks; `config` previews in the editor but never routes ([references/app-wiring.md](references/app-wiring.md#global-layout-from-site_config)). Buttons, empty/status states, aria labels, cart and error-page wording come from the `labels` datasource through cached `getLabels()` with a code default per key; sync the defaults with `storyblok-labels-sync.mjs --dry-run`, then without the flag. Read [references/labels-datasource.md](references/labels-datasource.md).
+   Checkpoint: changing the nav in Storyblok changes the header; editing `cart.title` under Datasources → labels changes the bag title after a reload; a key missing in Storyblok renders its default.
 
 6. **Shopify pickers.** Storyblok's Shopify app (`sb-shopify-v2`) installed in the space; picker fields use `storeDomain`/`limit`/`selectOnly`; values are `{ plugin, items }` but always parse with `parseShopifyHandles` (handle strings too), and fetch live data by handle. Product (`products/<handle>`) and collection (`collections/<handle>`) stories render inside the Shopify routes. See [references/content-model.md](references/content-model.md#shopify-picker-fields).
    Checkpoint: a product grid picked in Storyblok shows live Shopify prices.
 
-7. **Docs, signed webhook, policy sync.** `doc_page` stories in `help/` and `legal/`; webhook route verifies HMAC-SHA1 `webhook-signature`, revalidates tags, and syncs policy-mapped docs into Shopify. Register with `storyblok-webhook.mjs`, test with `storyblok-send-webhook.mjs`. Read [references/webhook-and-policies.md](references/webhook-and-policies.md).
-   Checkpoint: signed test → 200, `--bad`/`--unsigned` → 401; publishing a story refreshes its page.
+7. **Docs, signed webhook, policy sync.** `doc_page` stories in `help/` and `legal/`; webhook route verifies HMAC-SHA1 `webhook-signature`, revalidates story tags (and `storyblok:datasource:<slug>` on datasource events), and syncs policy-mapped docs into Shopify. Register with `storyblok-webhook.mjs`, test with `storyblok-send-webhook.mjs`. Read [references/webhook-and-policies.md](references/webhook-and-policies.md).
+   Checkpoint: signed test → 200, `--bad`/`--unsigned` → 401; publishing a story refreshes its page; saving a label refreshes it in production.
 
 8. **Live Shopify data via shortcodes.** `{free_shipping_threshold}`, `{standard_shipping}`, `{express_shipping}`, `{shipping_countries}` resolved from Shopify's default delivery profile; never type rates into Storyblok. Read [references/shortcodes.md](references/shortcodes.md).
    Checkpoint: the announcement bar shows the real threshold; a typo stays visible as typed.
@@ -64,6 +64,7 @@ Work through the steps in order. Each ends with a checkpoint; don't move on unti
 
 - Commerce facts (price, availability, currency, shipping) come from Shopify responses, never from Storyblok fields or picker caches.
 - Never hard-code copy, menus, or links an editor should own; add a field to the model and sync it.
+- Never hard-code UI microcopy or add one config field per string; use the labels datasource with code fallbacks.
 - A block is done only when it has a schema, a registered component (with `editable` spread on its root), and a Markdown case.
 - Changes to existing stories are read-modify-write that keep `_uid`s and publish only stories that were cleanly published.
 - Keep secrets server-side: no `NEXT_PUBLIC_` prefix on tokens other than the public Storefront token, no secrets in logs or chat.
@@ -78,8 +79,9 @@ Run from the project root (they read `.env.local`, then `.env`; `--root <dir>` o
 | --- | --- |
 | `storyblok-sync.mjs` | Sync the content model with a per-component diff; `--dry-run`, `--seed-missing`, `--overwrite-stories` (dangerous), `--text-pickers`, `--delete-demo-components` |
 | `storyblok-migrate-pickers.mjs` | Convert handle strings in picker fields to the plugin shape (read-modify-write, backups) |
-| `storyblok-webhook.mjs` | Create/update the signed webhook; `--list`, `--dry-run` |
-| `storyblok-send-webhook.mjs` | Send a signed (or `--bad`/`--unsigned`) test webhook |
+| `storyblok-labels-sync.mjs` | Create the `labels` datasource and upsert code defaults (never overwrites editor changes without `--force`); `--dry-run`, `--dimension de`, `--translations` |
+| `storyblok-webhook.mjs` | Create/update the signed webhook (story + datasource events); `--list`, `--dry-run` |
+| `storyblok-send-webhook.mjs` | Send a signed (or `--bad`/`--unsigned`) test webhook; `--datasource labels` for a label edit |
 | `shopify-headless-check.mjs` | Report Online Store vs Headless publication; `--unpublish-online-store`, `--publish-headless` |
 | `shopify-theme-redirect.mjs` | Write the Online Store → storefront redirect block into the live theme |
 | `content-model.mjs` | Default, editable content model and seed stories |

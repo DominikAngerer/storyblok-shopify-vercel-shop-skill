@@ -1,6 +1,7 @@
 // TEMPLATE (storyblok-shopify-vercel-shop skill): signed Storyblok webhook.
 // Verifies hex(HMAC-SHA1(secret, raw body)) from the `webhook-signature` header, revalidates the
-// `storyblok` tag plus the per-story tags, and (optionally) syncs doc_page stories into Shopify policies.
+// `storyblok` tag plus the per-story tags (story events) or `storyblok:datasource:<slug>` (datasource
+// events, e.g. the `labels` datasource), and (optionally) syncs doc_page stories into Shopify policies.
 // Register it with scripts/storyblok-webhook.mjs; test it with scripts/storyblok-send-webhook.mjs.
 import crypto from "node:crypto";
 
@@ -13,8 +14,17 @@ import { CACHE_TAGS } from "@/lib/cache-tags";
 
 const SIGNATURE_PATTERN = /^[0-9a-f]{40}$/i;
 
+// Datasource events: Storyblok sends `entries_updated` (saved or added) and `entries_deleted` with
+// `datasource_slug`, plus `dimension: { id, value }` when only one dimension changed.
+const DATASOURCE_ACTIONS = new Set(["entries_deleted", "entries_updated"]);
+
 const payloadSchema = z.object({
   action: z.string().max(64),
+  datasource_slug: z
+    .string()
+    .regex(/^[a-z0-9_-]{1,100}$/i)
+    .optional(),
+  dimension: z.object({ id: z.number().optional(), value: z.string().max(64).optional() }).optional(),
   full_slug: z.string().max(200).optional(),
   old_full_slug: z.string().max(200).optional(),
   space_id: z.union([z.number(), z.string()]).optional(),
@@ -47,10 +57,17 @@ export async function POST(request: Request) {
   if (!parsed.success) return Response.json({ error: "Invalid payload" }, { status: 400 });
   const payload = parsed.data;
 
-  // Moves and renames revalidate the old slug too.
-  const tags = new Set<string>([CACHE_TAGS.storyblok]);
-  for (const slug of [payload.full_slug, payload.old_full_slug]) {
-    if (slug) tags.add(CACHE_TAGS.storyblokStory(slug.replace(/^\/+|\/+$/g, "")));
+  const tags = new Set<string>();
+  if (DATASOURCE_ACTIONS.has(payload.action) && payload.datasource_slug) {
+    // Labels and other datasources are cached per datasource (all dimensions share the tag), so an
+    // edit to one label doesn't flush every cached story.
+    tags.add(CACHE_TAGS.storyblokDatasource(payload.datasource_slug));
+  } else {
+    // Story events. Moves and renames revalidate the old slug too.
+    tags.add(CACHE_TAGS.storyblok);
+    for (const slug of [payload.full_slug, payload.old_full_slug]) {
+      if (slug) tags.add(CACHE_TAGS.storyblokStory(slug.replace(/^\/+|\/+$/g, "")));
+    }
   }
   for (const tag of tags) revalidateTag(tag, { expire: 0 });
 
@@ -62,6 +79,7 @@ export async function POST(request: Request) {
 
   return Response.json({
     action: payload.action,
+    datasource_slug: payload.datasource_slug ?? null,
     full_slug: payload.full_slug ?? null,
     revalidated: [...tags],
   });

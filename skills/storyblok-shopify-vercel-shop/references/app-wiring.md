@@ -15,6 +15,7 @@ Templates live in [../templates/](../templates/). They were written against verc
 - [Routes: home and catch-all](#routes-home-and-catch-all)
 - [Visual Editor: bridge, HTTPS dev, draft route](#visual-editor-bridge-https-dev-draft-route)
 - [Global layout from site_config](#global-layout-from-site_config)
+- [UI microcopy from the labels datasource](#ui-microcopy-from-the-labels-datasource)
 - [Product and collection pages](#product-and-collection-pages)
 - [Shopify pickers in components](#shopify-pickers-in-components)
 
@@ -40,6 +41,7 @@ STORYBLOK_PERSONAL_ACCESS_TOKEN=  # LOCAL ONLY, for scripts; never set it on Ver
 | Template | Purpose |
 | --- | --- |
 | `lib/storyblok/server.ts` | CDN fetch, `getStory`/`getStories` with cache tags, draft logic, `getConfig`, product/collection story lookups |
+| `lib/labels/index.ts`, `types.ts`, `server.ts` | UI microcopy: `LABEL_DEFAULTS`, `label`/`plural`/`pickLabels`, cached `getLabels(dimension?)` |
 | `lib/storyblok/index.ts` | `isRoutableStorySlug`, `storyPath`, `resolveLink`, `parseShopifyHandles`, asset helpers |
 | `lib/storyblok/types.ts` | `BlokProps`, `StoryblokBlok`, asset/link/picker types; one interface per component |
 | `lib/storyblok/request.ts` | Visual Editor signed-token check |
@@ -55,7 +57,7 @@ STORYBLOK_PERSONAL_ACCESS_TOKEN=  # LOCAL ONLY, for scripts; never set it on Ver
 ## Fetch client and caching
 
 - Call the Content Delivery API (`/v2/cdn/stories/<slug>`) with `fetch(..., { cache: "no-store" })`; caching belongs to Next.js `use cache` wrappers, following vercel/shop's "Shopify fetches, Next.js caches" split (`fetch*` uncached, `get*` cached).
-- Tag every cached read `storyblok` and `storyblok:<full_slug>`; the webhook revalidates exactly those. Add both to `lib/cache-tags`.
+- Tag every cached read `storyblok` and `storyblok:<full_slug>` (datasources: `storyblok:datasource:<slug>`); the webhook revalidates exactly those. Add them to `lib/cache-tags`.
 - `cacheLife("max")`: content changes only through the webhook.
 - **Draft logic**: `NODE_ENV=development` always reads `version=draft` with the preview token (Next's draft cookie is `SameSite=Lax` in dev, so the cross-site Visual Editor iframe never sends it). In production, `draftMode().isEnabled` (set by the signed draft route) switches to draft; Next.js re-executes the cached scope per request in draft mode without storing it.
 - Listings for `generateStaticParams`, sitemap, and `llms.txt` read **published** only (no draft mode at build time).
@@ -75,7 +77,7 @@ STORYBLOK_PERSONAL_ACCESS_TOKEN=  # LOCAL ONLY, for scripts; never set it on Ver
 - `isRoutableStorySlug` excludes `config`, `products/*`, `collections/*` (and any other folders you attach to app routes, such as `search-promotions/*`).
 - With `cacheComponents`, `generateStaticParams` must return at least one entry: return a placeholder that 404s when Storyblok is empty or unreachable during build.
 - Metadata: `seo_title`/`seo_description` (fall back to `title`/`intro`/story name), resolved through shortcodes, using the template's `lib/seo` helpers for canonical and Open Graph.
-- Error pages: `not-found.tsx` and `error.tsx` can read copy from `site_config` (error boundaries are client components; fetch the copy through a small argument-less Server Action).
+- Error pages: `not-found.tsx` and `error.tsx` read their wording from labels (`error.404.*`, `error.500.*`). Error boundaries are client components: fetch the strings through a small argument-less Server Action that calls `getLabels()`.
 
 ## Visual Editor: bridge, HTTPS dev, draft route
 
@@ -88,12 +90,20 @@ STORYBLOK_PERSONAL_ACCESS_TOKEN=  # LOCAL ONLY, for scripts; never set it on Ver
 
 ## Global layout from site_config
 
-- One story `config` (content type `site_config`) holds announcement, nav, header CTA, footer, error, and cart copy. `getConfig()` reads it with the same cache tags.
+- One story `config` (content type `site_config`) holds the structured global settings: announcement, nav, header CTA, footer, cart upsell collection. `getConfig()` reads it with the same cache tags. Short UI wording (cart title, empty bag, error pages, button text) comes from labels, not from `config` fields.
 - Nav and footer components in `components/nav` / `components/footer` read it server-side and map blocks to plain props (`toNavItems`, `toNavLink`), with a minimal fallback when the story is missing.
 - `nav_products` renders a product menu with live Shopify titles/prices; stream each panel in its own Suspense leaf so Shopify reads never block the header.
 - Resolve shortcodes in the announcement bar.
 - Register `site_config` with a preview component (nav + footer rendered standalone) so editors see global chrome live when they open `config`; the catch-all 404s it outside preview.
 - If Storyblok owns navigation, don't use the vercel/shop `enable-shopify-menus` skill.
+
+## UI microcopy from the labels datasource
+
+Every string the template hard-codes in its UI (`Add to bag`, `Your bag`, `Sold out`, `Remove`, aria labels, empty and error states) moves to the `labels` datasource with a code default. Details in [labels-datasource.md](labels-datasource.md).
+
+- `getLabels(dimension?)` once per Server Component tree that needs it (cached, tag `storyblok:datasource:labels`); `label(labels, key, vars)` and `plural(...)` to render.
+- Client components receive plain strings as props (`pickLabels` for a subset); no label fetching in the browser.
+- Find literal UI strings area by area (JSX text, `aria-label`, `placeholder`, `title`, toast messages in `components/` and `app/`), replace them with `label()`, add each key to `LABEL_DEFAULTS`, and run `storyblok-labels-sync.mjs`.
 
 ## Product and collection pages
 
