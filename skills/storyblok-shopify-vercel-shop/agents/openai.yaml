@@ -1,0 +1,4 @@
+interface:
+  display_name: "Storyblok + Shopify on Vercel Shop"
+  short_description: "Storyblok-driven headless Shopify storefront on vercel/shop"
+  default_prompt: "Use $storyblok-shopify-vercel-shop to connect Storyblok to this vercel/shop storefront: content model, Visual Editor preview, Shopify pickers, signed webhook revalidation, Markdown mirrors, and a headless-only Shopify setup."

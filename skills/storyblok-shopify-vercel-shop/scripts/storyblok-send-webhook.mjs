@@ -1,0 +1,73 @@
+#!/usr/bin/env node
+// Posts a Storyblok-style webhook, signed the way Storyblok signs it, to a running site.
+import { createHmac } from "node:crypto";
+
+import { flagValue, requireEnv, run } from "./_lib/env.mjs";
+import { cdn, spaceId } from "./_lib/storyblok.mjs";
+
+const USAGE = `
+Send a signed test webhook (hex HMAC-SHA1 of the raw body in "webhook-signature") to a running site.
+
+Usage:
+  node storyblok-send-webhook.mjs <base-url> <full_slug> [--bad | --unsigned] [--action=published]
+  node storyblok-send-webhook.mjs <base-url> --all-policies
+
+Flags:
+  --bad            Sign with a wrong secret (expect 401).
+  --unsigned       Send without a signature (expect 401).
+  --action=<a>     Payload action (default: published).
+  --all-policies   Send one webhook per published help/ and legal/ doc_page that maps to a Shopify policy.
+  --path <p>       Route path (default: /api/storyblok/webhook).
+  --root <dir>     Project root holding .env.local.
+
+Env: STORYBLOK_PUBLIC_TOKEN, STORYBLOK_SPACE_ID, STORYBLOK_REGION, STORYBLOK_WEBHOOK_SECRET.
+
+Each call runs the route for real, including side effects such as the Shopify policy sync.
+Local dev with a self-signed certificate: prefix NODE_TLS_REJECT_UNAUTHORIZED=0 (local only).
+`;
+
+await run(USAGE, async (argv) => {
+  const [base, ...rest] = argv;
+  const slug = rest.find((arg) => !arg.startsWith("--") && arg !== flagValue(argv, "--path"));
+  const flags = new Set(rest.filter((arg) => arg.startsWith("--")));
+  const action = [...flags].find((f) => f.startsWith("--action="))?.split("=")[1] ?? "published";
+  const routePath = flagValue(argv, "--path") ?? "/api/storyblok/webhook";
+
+  if (!base?.startsWith("http") || (!slug && !flags.has("--all-policies"))) {
+    console.error(USAGE.trim());
+    process.exitCode = 1;
+    return;
+  }
+  requireEnv("STORYBLOK_PUBLIC_TOKEN", "STORYBLOK_SPACE_ID", "STORYBLOK_WEBHOOK_SECRET");
+  const token = process.env.STORYBLOK_PUBLIC_TOKEN;
+  const sign = (body, secret) => createHmac("sha1", secret).update(body).digest("hex");
+
+  async function send(story) {
+    const body = JSON.stringify({
+      action,
+      full_slug: story.full_slug,
+      space_id: Number(spaceId()),
+      story_id: story.id,
+      story_uuid: story.uuid,
+      text: `The user x ${action} the Story ${story.name} (${story.full_slug})`,
+    });
+    const headers = { "Content-Type": "application/json" };
+    if (!flags.has("--unsigned")) {
+      headers["webhook-signature"] = sign(body, flags.has("--bad") ? "wrong-secret" : process.env.STORYBLOK_WEBHOOK_SECRET);
+    }
+    const res = await fetch(new URL(routePath, base), { body, headers, method: "POST" });
+    console.log(story.full_slug, res.status, await res.text());
+  }
+
+  if (flags.has("--all-policies")) {
+    for (const startsWith of ["help/", "legal/"]) {
+      const { stories } = await cdn("stories", { starts_with: startsWith, token, version: "published" });
+      for (const story of stories) {
+        const policy = story.content.shopify_policy;
+        if (story.content.component === "doc_page" && policy && policy !== "none") await send(story);
+      }
+    }
+    return;
+  }
+  await send((await cdn(`stories/${slug}`, { token, version: "published" })).story);
+});

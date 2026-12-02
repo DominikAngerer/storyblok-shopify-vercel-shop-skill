@@ -1,0 +1,112 @@
+# Wiring Storyblok into vercel/shop
+
+Templates live in [../templates/](../templates/). They were written against vercel/shop 2026.11.x (Next.js 16.4 with `cacheComponents: true`, React 19.3, `@storyblok/react` 8.0). Before applying any of them:
+
+1. Read the project's `AGENTS.md` (owners, invariants, `lib/` layout, code style) and the `build-shop` skill if installed.
+2. Read the installed docs: `node_modules/next/dist/docs/` (caching, `use cache`, draft mode, `generateStaticParams`) and `node_modules/@storyblok/react/dist/docs/reference.md` (`defineStoryblokBlocks`, `StoryblokPreview`).
+3. Adapt names, imports, and directives to what is installed. Don't copy blindly.
+
+## Contents
+
+- [Install and env](#install-and-env)
+- [File map](#file-map)
+- [Fetch client and caching](#fetch-client-and-caching)
+- [Registry and block components](#registry-and-block-components)
+- [Routes: home and catch-all](#routes-home-and-catch-all)
+- [Visual Editor: bridge, HTTPS dev, draft route](#visual-editor-bridge-https-dev-draft-route)
+- [Global layout from site_config](#global-layout-from-site_config)
+- [Product and collection pages](#product-and-collection-pages)
+- [Shopify pickers in components](#shopify-pickers-in-components)
+
+## Install and env
+
+```sh
+pnpm add @storyblok/react zod   # zod is already in vercel/shop
+```
+
+`.env.local` (and `.env.example` with placeholders; vercel/shop also requires each var in `turbo.json` `globalEnv`):
+
+```sh
+STORYBLOK_PREVIEW_TOKEN=     # draft reads: local dev and Visual Editor draft mode
+STORYBLOK_PUBLIC_TOKEN=      # published reads in production (falls back to the preview token)
+STORYBLOK_REGION=eu          # eu | us | ca | ap | cn
+STORYBLOK_SPACE_ID=          # rejects Visual Editor tokens signed for another space
+STORYBLOK_WEBHOOK_SECRET=    # signed webhook
+STORYBLOK_PERSONAL_ACCESS_TOKEN=  # LOCAL ONLY, for scripts; never set it on Vercel
+```
+
+## File map
+
+| Template | Purpose |
+| --- | --- |
+| `lib/storyblok/server.ts` | CDN fetch, `getStory`/`getStories` with cache tags, draft logic, `getConfig`, product/collection story lookups |
+| `lib/storyblok/index.ts` | `isRoutableStorySlug`, `storyPath`, `resolveLink`, `parseShopifyHandles`, asset helpers |
+| `lib/storyblok/types.ts` | `BlokProps`, `StoryblokBlok`, asset/link/picker types; one interface per component |
+| `lib/storyblok/request.ts` | Visual Editor signed-token check |
+| `lib/storyblok/metadata.ts` | `buildStoryMetadata` from SEO fields (shortcodes resolved) |
+| `lib/storyblok/action.ts` | Server Action that re-renders live edits (draft-gated) |
+| `components/storyblok/registry.tsx` | `defineStoryblokBlocks` map + fallback |
+| `components/storyblok/story.tsx` | `StoryblokStory`: bridge in preview, plain RSC otherwise |
+| `components/storyblok/fallback.tsx` | visible only in draft for unregistered blocks |
+| `components/storyblok/content-types/page.tsx`, `sections/rich-text.tsx` | examples |
+| `app/page.tsx`, `app/[...slug]/page.tsx` | home + catch-all |
+| `app/api/storyblok/draft/route.ts`, `webhook/route.ts` | preview entry, signed webhook |
+
+## Fetch client and caching
+
+- Call the Content Delivery API (`/v2/cdn/stories/<slug>`) with `fetch(..., { cache: "no-store" })`; caching belongs to Next.js `use cache` wrappers, following vercel/shop's "Shopify fetches, Next.js caches" split (`fetch*` uncached, `get*` cached).
+- Tag every cached read `storyblok` and `storyblok:<full_slug>`; the webhook revalidates exactly those. Add both to `lib/cache-tags`.
+- `cacheLife("max")`: content changes only through the webhook.
+- **Draft logic**: `NODE_ENV=development` always reads `version=draft` with the preview token (Next's draft cookie is `SameSite=Lax` in dev, so the cross-site Visual Editor iframe never sends it). In production, `draftMode().isEnabled` (set by the signed draft route) switches to draft; Next.js re-executes the cached scope per request in draft mode without storing it.
+- Listings for `generateStaticParams`, sitemap, and `llms.txt` read **published** only (no draft mode at build time).
+
+## Registry and block components
+
+- `defineStoryblokBlocks(() => ({ components: { <technical_name>: Component }, fallback }))` returns `StoryblokBlock`. Keys are Storyblok technical names.
+- Every block component receives `{ block, editable }`; spread `editable` on the root element so the Visual Editor can outline and select it.
+- Server Components by default. Push `"use client"` to leaf files (`*-client.tsx`), keep LCP content (headline, first image) in the server output, and honor `prefers-reduced-motion` in motion.
+- Reuse the template's layout primitives (`Container`, `Sections`, `Page`, `components/ui/*`) and its spacing rules. Use `next/image` with the template's `sizes` convention and reserved dimensions (Storyblok URLs encode width×height; see `getAssetDimensions`).
+- Product data in sections (product grid, hero product card, nav products) comes from the template's cached Shopify `get*` functions, streamed inside small Suspense boundaries with matching skeletons.
+
+## Routes: home and catch-all
+
+- `app/page.tsx` renders story `home` inside `Suspense` (vercel/shop keeps a static shell; don't opt out with `instant = false`).
+- `app/[...slug]/page.tsx` renders every routable story. App routes (`/products`, `/collections`, `/search`, `/cart`, `/account`, `/api`, `/policies`, …) take precedence over the catch-all.
+- `isRoutableStorySlug` excludes `config`, `products/*`, `collections/*` (and any other folders you attach to app routes, such as `search-promotions/*`).
+- With `cacheComponents`, `generateStaticParams` must return at least one entry: return a placeholder that 404s when Storyblok is empty or unreachable during build.
+- Metadata: `seo_title`/`seo_description` (fall back to `title`/`intro`/story name), resolved through shortcodes, using the template's `lib/seo` helpers for canonical and Open Graph.
+- Error pages: `not-found.tsx` and `error.tsx` can read copy from `site_config` (error boundaries are client components; fetch the copy through a small argument-less Server Action).
+
+## Visual Editor: bridge, HTTPS dev, draft route
+
+- `StoryblokPreview` from `@storyblok/react/rsc` takes the story and a **Server Action** `renderContent`. It re-renders on the server on every edit. Mount it only when `isStoryblokPreview()`; published pages render `StoryblokBlock` directly (no bridge JS).
+- `renderContent` is a public endpoint: validate the payload with zod and throw unless dev or draft mode.
+- When a route renders a story in several places (e.g. product page: editorial band below Shopify's buy box), give each region its own `StoryblokPreview` with a bound action that renders one part (`root`, `body`, or `blok:<uid>`).
+- Local dev: the Visual Editor needs HTTPS. Add `"dev:https": "next dev --experimental-https"` (install mkcert once: `brew install mkcert && mkcert -install`). Storyblok preview URL **Local**: `https://localhost:3000/`.
+- Production: preview URL `https://<domain>/api/storyblok/draft?slug=`. The draft route verifies `_storyblok_tk[space_id|timestamp|token]` (`sha1(space_id:preview_token:timestamp)`, max age 1 h, timing-safe compare), enables draft mode, and redirects to `storyPath(slug)` keeping the `_storyblok*` params.
+- Set each folder's preview path in Storyblok so `products/<handle>` opens `/products/<handle>` (it does by default since `storyPath` maps full slugs 1:1).
+
+## Global layout from site_config
+
+- One story `config` (content type `site_config`) holds announcement, nav, header CTA, footer, error, and cart copy. `getConfig()` reads it with the same cache tags.
+- Nav and footer components in `components/nav` / `components/footer` read it server-side and map blocks to plain props (`toNavItems`, `toNavLink`), with a minimal fallback when the story is missing.
+- `nav_products` renders a product menu with live Shopify titles/prices; stream each panel in its own Suspense leaf so Shopify reads never block the header.
+- Resolve shortcodes in the announcement bar.
+- Register `site_config` with a preview component (nav + footer rendered standalone) so editors see global chrome live when they open `config`; the catch-all 404s it outside preview.
+- If Storyblok owns navigation, don't use the vercel/shop `enable-shopify-menus` skill.
+
+## Product and collection pages
+
+- Product route (`/products/[handle]`): Shopify renders the buy box (price, variants, availability, add to cart). Below it, render `products/<handle>` from Storyblok (`getProductStory`) inside its own Suspense boundary. Missing story = no editorial band, never an error.
+- Collection route: `collections/<handle>` story supplies hero copy (headline overrides the title), SEO, promo tiles placed into the first page of the grid at `position`, and body sections below. Shopify supplies products, filters, sorting, pagination.
+- Prefer the slug = handle convention; the picker field (`product`/`collection`) documents the link and is the fallback check.
+
+## Shopify pickers in components
+
+```ts
+const [collection] = parseShopifyHandles(block.collection);
+const handles = parseShopifyHandles(block.products);
+// then: getProduct({ handle }) / getCollectionResults({ handle }) from the template's cached lib/<domain>/server.ts
+```
+
+Never render a price, title, or image cached inside the picker value; it is stale the moment Shopify changes.

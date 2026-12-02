@@ -1,0 +1,41 @@
+# Gotchas
+
+Hard-won lessons from building a production Storyblok + headless Shopify storefront on vercel/shop.
+
+## Storyblok
+
+- **MAPI rate limits.** The Management API allows about 3 requests per second on most plans. Throttle (≈350 ms between calls) and back off on 429. Bulk story loops take minutes; don't parallelize them.
+- **Read-modify-write, keep `_uid`s.** Change existing story content by fetching it, editing the tree in place, and saving. Re-creating a story or regenerating `_uid`s breaks Visual Editor selection and loses editor work.
+- **Never re-create stories over editor content.** Seeding is for empty spaces. Scripts must not create, overwrite, or delete stories without an explicit flag (`--overwrite-stories`), a printed list of affected slugs, and a pause to abort.
+- **Publish only cleanly published stories.** If a story has `unpublished_changes`, publishing it from a script ships the editor's pending drafts. Save as draft instead.
+- **Component sync is authoritative.** Pushing a schema replaces it; fields added only in the UI disappear from the editor. Read the dry-run diff (`-field`) first.
+- **Shopify plugin V2 vs legacy.** `sb-shopify-v2` takes `storeDomain`/`limit`/`selectOnly` (`product`|`collection`); legacy `sb-shopify` takes `endpoint`/`token`/`limit`/`selectOnly` (`product`|`category`). A plugin that isn't installed makes MAPI reject the component with 422 "not available in this space". Values are `{ plugin, items }`, but old content and text fields hold comma-separated handles: always parse with `parseShopifyHandles`.
+- **Picker items only resolve for products published to the token's channel.** Seed scripts resolving handles through the Storefront API won't find items that aren't on the Headless channel yet.
+- **Draft cookie and SameSite in dev.** Next.js sets the draft-mode cookie `SameSite=Lax` in development, so the cross-site Visual Editor iframe never sends it. Make dev always read drafts instead of relying on draft mode locally.
+- **The Visual Editor needs HTTPS**, also locally (`next dev --experimental-https` + mkcert).
+- **`renderContent` / live-edit Server Actions are public.** Validate input and refuse outside dev/draft mode.
+- **Build time has no draft mode.** `generateStaticParams`, sitemap, and `llms.txt` must read published stories only, and the catch-all needs a placeholder param when Storyblok returns nothing.
+- **Region hosts differ.** EU: `api.storyblok.com` (CDN) / `mapi.storyblok.com` (MAPI); US: `api-us.storyblok.com`; others `api-<region>.storyblok.com`. Asset hosts differ too (`a.storyblok.com`, `a-us.storyblok.com`, …); add them to `remotePatterns`.
+
+## Shopify
+
+- **Never password-protect the Online Store.** It blocks the headless checkout. Use a storefront-side gate.
+- **Publish to Headless only.** Items on the Online Store are visible on the Shopify theme and to tokenless Storefront calls.
+- **WebMCP calls are tokenless** → answered from the Online Store channel → empty catalog for a Headless-only store. Inject the public token in `proxy.ts`.
+- **Delivery profiles have no webhook** and nested zone queries exceed the 1000-point cost limit; query the default profile alone and cache for hours.
+- **Policies live on Shopify's domain**: make links in synced policy HTML absolute.
+- **Admin token cache**: after changing an Admin app's scopes, delete the cached token so the next exchange picks up the new scopes.
+- **Search & Discovery** must be configured before collection filters appear.
+
+## Next.js / tooling
+
+- **One `next` process per `.next` directory.** A `next build` while `next dev` runs (or two dev servers) corrupts the cache. Build in a separate `git worktree`.
+- **Never share `node_modules` between worktrees** (no symlinks): run `pnpm install` in each worktree, or builds resolve the wrong package copies.
+- **This is a newer Next.js than model training data.** Read `node_modules/next/dist/docs/` before changing caching, routing, or draft mode; `cacheComponents` changes how `use cache`, `generateStaticParams`, and Suspense behave.
+- **Every env var is declared** in `.env.example` and `turbo.json` `globalEnv`, or Turborepo strict mode hides it on Vercel.
+
+## Deploying
+
+- **Commit author must be linked to the Vercel project**, or the deployment is blocked.
+- **Push code before publishing content that needs it.** Otherwise the webhook revalidates pages that render the new blocks as the (invisible) fallback.
+- **Point integrations at the final domain** when it changes: Storyblok webhook, Shopify theme redirect, Storyblok preview URL, site URL config.
