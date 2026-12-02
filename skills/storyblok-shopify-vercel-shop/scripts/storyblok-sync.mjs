@@ -6,7 +6,13 @@ import { randomUUID } from "node:crypto";
 
 import { flagValue, missingEnv, ROOT, run } from "./_lib/env.mjs";
 import { createRegistry, listComponents, printModel, syncComponents } from "./_lib/components.mjs";
-import { detectPickerPlugin, pickerValue, reportUnresolved, shopifyFieldBuilder } from "./_lib/pickers.mjs";
+import {
+  detectPickerPlugin,
+  pickerValue,
+  pluginStoreDomain,
+  reportUnresolved,
+  shopifyFieldBuilder,
+} from "./_lib/pickers.mjs";
 import { findStory, mapi, overwriteStory, warnOverwrite } from "./_lib/storyblok.mjs";
 
 const USAGE = `
@@ -62,7 +68,8 @@ await run(USAGE, async (argv) => {
   console.log(plugin ? `Shopify picker: ${plugin}` : "Shopify picker: text handle fields");
 
   const { components, define, fields } = createRegistry();
-  model.default({ define, fields, shopify: shopifyFieldBuilder(plugin, fields) });
+  const storeDomain = plugin === "sb-shopify-v2" ? await pluginStoreDomain() : undefined;
+  model.default({ define, fields, shopify: shopifyFieldBuilder(plugin, fields, storeDomain) });
   await syncComponents(components, { dryRun });
 
   if (args.has("--seed-missing") || args.has("--overwrite-stories")) {

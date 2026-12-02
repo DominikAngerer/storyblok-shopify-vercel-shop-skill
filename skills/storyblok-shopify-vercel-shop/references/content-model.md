@@ -95,7 +95,7 @@ Field options per plugin:
 
 | Plugin | Options |
 | --- | --- |
-| `sb-shopify-v2` | `storeDomain` = `<your-store>.myshopify.com`, `limit`, `selectOnly` = `product` \| `collection` |
+| `sb-shopify-v2` | `storeDomain` = the store's **permanent** myshopify domain (Admin API `shop.myshopifyDomain`, e.g. `abc123-x1.myshopify.com`), `limit`, `selectOnly` = `product` \| `collection` |
 | `sb-shopify` (legacy) | `endpoint` = `https://<your-store>.myshopify.com`, `token` = public Storefront token, `limit`, `selectOnly` = `product` \| `category` |
 
 Stored value (what the app reads):

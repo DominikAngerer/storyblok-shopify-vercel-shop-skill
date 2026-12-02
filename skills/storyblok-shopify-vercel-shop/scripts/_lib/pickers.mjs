@@ -43,9 +43,25 @@ export async function detectPickerPlugin({ dryRun, textPickers }) {
   return null;
 }
 
+// The Storyblok Shopify app links a space by the store's permanent myshopify domain (e.g. "abc123-x1.myshopify.com"),
+// which differs from a renamed alias like "<brand>.myshopify.com"; a picker naming the alias fails in the editor with
+// "Plugin could not be initialized" (the app's token request returns 401). Read it from the Admin API when available.
+export async function pluginStoreDomain() {
+  const fallback = env.NEXT_PUBLIC_SHOPIFY_STORE_DOMAIN ?? "<your-store>.myshopify.com";
+  try {
+    const { gql } = await import("./shopify.mjs");
+    const { shop } = await gql(`{ shop { myshopifyDomain } }`);
+    return shop.myshopifyDomain ?? fallback;
+  } catch (error) {
+    console.warn(`! Could not read the permanent myshopify domain (${error.message}); using ${fallback}`);
+    return fallback;
+  }
+}
+
 // Returns a field builder: shopify(name, { kind: "product" | "collection", limit, description }).
-export function shopifyFieldBuilder(plugin, fields) {
-  const shopDomain = env.NEXT_PUBLIC_SHOPIFY_STORE_DOMAIN ?? "<your-store>.myshopify.com";
+export function shopifyFieldBuilder(plugin, fields, storeDomain) {
+  const shopDomain =
+    storeDomain ?? env.NEXT_PUBLIC_SHOPIFY_STORE_DOMAIN ?? "<your-store>.myshopify.com";
   return (name, { kind = "product", limit = 1, ...extra } = {}) => {
     const isCollection = kind === "collection";
     if (!plugin) {
