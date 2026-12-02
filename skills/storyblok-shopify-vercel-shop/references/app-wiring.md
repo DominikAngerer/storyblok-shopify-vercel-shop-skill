@@ -13,6 +13,7 @@ Templates live in [../templates/](../templates/). They were written against verc
 - [Fetch client and caching](#fetch-client-and-caching)
 - [Registry and block components](#registry-and-block-components)
 - [Routes: home and catch-all](#routes-home-and-catch-all)
+- [Real 404 status for unknown content paths](#real-404-status-for-unknown-content-paths)
 - [Visual Editor: bridge, HTTPS dev, draft route](#visual-editor-bridge-https-dev-draft-route)
 - [Global layout from site_config](#global-layout-from-site_config)
 - [UI microcopy from the labels datasource](#ui-microcopy-from-the-labels-datasource)
@@ -44,7 +45,8 @@ STORYBLOK_PERSONAL_ACCESS_TOKEN=  # LOCAL ONLY, for scripts; never set it on Ver
 | `lib/labels/index.ts`, `types.ts`, `server.ts` | UI microcopy: `LABEL_DEFAULTS`, `label`/`plural`/`pickLabels`, cached `getLabels(dimension?)` |
 | `lib/storyblok/index.ts` | `isRoutableStorySlug`, `storyPath`, `resolveLink`, `parseShopifyHandles`, asset helpers |
 | `lib/storyblok/types.ts` | `BlokProps`, `StoryblokBlok`, asset/link/picker types; one interface per component |
-| `lib/storyblok/request.ts` | Visual Editor signed-token check |
+| `lib/storyblok/request.ts` | Visual Editor signed-token check, catch-all path and preview checks for `proxy.ts` |
+| `lib/storyblok/links/request.ts` | Published routable slugs from the Links API, in-memory for the Proxy 404 check |
 | `lib/storyblok/metadata.ts` | `buildStoryMetadata` from SEO fields (shortcodes resolved) |
 | `lib/storyblok/action.ts` | Server Action that re-renders live edits (draft-gated) |
 | `components/storyblok/registry.tsx` | `defineStoryblokBlocks` map + fallback |
@@ -77,7 +79,37 @@ STORYBLOK_PERSONAL_ACCESS_TOKEN=  # LOCAL ONLY, for scripts; never set it on Ver
 - `isRoutableStorySlug` excludes `config`, `products/*`, `collections/*` (and any other folders you attach to app routes, such as `search-promotions/*`).
 - With `cacheComponents`, `generateStaticParams` must return at least one entry: return a placeholder that 404s when Storyblok is empty or unreachable during build.
 - Metadata: `seo_title`/`seo_description` (fall back to `title`/`intro`/story name), resolved through shortcodes, using the template's `lib/seo` helpers for canonical and Open Graph.
+- Real 404 status: see the next section; without it unknown URLs answer `200` with the 404 page (a soft 404).
 - Error pages: `not-found.tsx` and `error.tsx` read their wording from labels (`error.404.*`, `error.500.*`). Error boundaries are client components: fetch the strings through a small argument-less Server Action that calls `getLabels()`.
+
+## Real 404 status for unknown content paths
+
+With `cacheComponents`, the catch-all sends its prerendered shell (status `200`) before the `notFound()` inside `Suspense` runs, so an unknown slug renders the 404 page with `200`. Next's documented fix (`node_modules/next/dist/docs/.../loading.md`, "Status codes") is to check the slug in Proxy:
+
+- [`lib/storyblok/links/request.ts`](../templates/lib/storyblok/links/request.ts): `getRoutableStorySlugs()` reads `/v2/cdn/links?version=published&per_page=1000` (paginated by the `total` header), keeps published non-folder entries that pass `isRoutableStorySlug`, and holds them in module memory: fresh for 60 s, then served stale while a background refresh runs (`event.waitUntil`), for at most 10 min; a cold instance awaits one fetch (2 s timeout). Any error returns `null` and the request goes through as before (fail open).
+- [`lib/storyblok/request.ts`](../templates/lib/storyblok/request.ts): `getCatchAllStorySlug()` returns the slug only for GET/HEAD paths no other app route serves (keep `APP_ROUTE_PATTERNS` in sync with `app/`; skip static files, metadata images such as `/products/<handle>/opengraph-image`, and plugin rewrites such as BotID's UUID path). `isStoryblokPreviewRequest()` skips local dev, `/api/storyblok/draft`, any `_storyblok*` query param, and the draft-mode cookie `__prerender_bypass`, so unpublished stories still open in the Visual Editor.
+- In `proxy.ts`, after the site gate and Shopify's handlers, and only when the request is not rewritten to a Markdown mirror (those already answer 404 themselves):
+
+```ts
+// Prerendered from app/not-found.tsx; rewriting here sends a real 404 before the catch-all streams a 200 shell.
+const NOT_FOUND_PATH = "/_not-found";
+
+async function isMissingStory(request: NextRequest, event: NextFetchEvent): Promise<boolean> {
+  const slug = getCatchAllStorySlug(request);
+  if (slug === null || isStoryblokPreviewRequest(request)) return false;
+  const slugs = await getRoutableStorySlugs({ waitUntil: (promise) => event.waitUntil(promise) });
+  return slugs !== null && !slugs.has(normalizeStorySlug(slug));
+}
+
+// in the request handler (proxy receives (request, event)):
+if (await isMissingStory(request, event)) {
+  return NextResponse.rewrite(new URL(NOT_FOUND_PATH, request.url), { request: { headers }, status: 404 });
+}
+```
+
+The rewrite renders the branded `not-found.tsx` (labels, `noindex`) with status `404`. Staleness: a newly published story can 404 for up to 60 s, and a newly unpublished one keeps `200` for up to 60 s; the webhook cannot purge Proxy memory. Run the gate first so locked visitors get `401`, never a 404 that reveals which pages exist. Shopify routes (`/products/<handle>`, `/collections/<handle>`) still stream a `200` shell for unknown handles; checking them would need a catalog lookup in Proxy.
+
+Verify on a production build (`next start`; dev skips the check): known stories `200`, `/does-not-exist` and `/help/nope` `404` with the branded page, `/does-not-exist.md` `404`, `?_storyblok=1` or the draft cookie `200`.
 
 ## Visual Editor: bridge, HTTPS dev, draft route
 

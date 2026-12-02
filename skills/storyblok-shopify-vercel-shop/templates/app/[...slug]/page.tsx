@@ -1,6 +1,8 @@
 // TEMPLATE (storyblok-shopify-vercel-shop skill): catch-all route that renders every routable story at
 // its full slug. App routes (/products, /collections, /search, /cart, /account, /api, …) win over the
 // catch-all, so Shopify routes keep working. Adapt PageProps typing to the installed Next.js version.
+// The notFound() calls below run after the prerendered shell has streamed with status 200; proxy.ts
+// answers unknown slugs with a real 404 before that (references/app-wiring.md, "Real 404 status").
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
