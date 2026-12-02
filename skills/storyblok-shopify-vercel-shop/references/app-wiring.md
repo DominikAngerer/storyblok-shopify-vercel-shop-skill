@@ -47,6 +47,8 @@ STORYBLOK_PERSONAL_ACCESS_TOKEN=  # LOCAL ONLY, for scripts; never set it on Ver
 | `lib/storyblok/types.ts` | `BlokProps`, `StoryblokBlok`, asset/link/picker types; one interface per component |
 | `lib/storyblok/request.ts` | Visual Editor signed-token check, catch-all path and preview checks for `proxy.ts` |
 | `lib/storyblok/links/request.ts` | Published routable slugs from the Links API, in-memory for the Proxy 404 check |
+| `lib/proxy/request.ts` | `createProxyCache`: in-memory stale-while-revalidate cache shared by the Proxy 404 checks |
+| `lib/shopify/handles/request.ts`, `lib/shopify/operations/handles/server.ts` | Product and collection handles from the Storefront API for the Proxy 404 check |
 | `lib/storyblok/metadata.ts` | `buildStoryMetadata` from SEO fields (shortcodes resolved) |
 | `lib/storyblok/action.ts` | Server Action that re-renders live edits (draft-gated) |
 | `components/storyblok/registry.tsx` | `defineStoryblokBlocks` map + fallback |
@@ -86,7 +88,9 @@ STORYBLOK_PERSONAL_ACCESS_TOKEN=  # LOCAL ONLY, for scripts; never set it on Ver
 
 With `cacheComponents`, the catch-all sends its prerendered shell (status `200`) before the `notFound()` inside `Suspense` runs, so an unknown slug renders the 404 page with `200`. Next's documented fix (`node_modules/next/dist/docs/.../loading.md`, "Status codes") is to check the slug in Proxy:
 
+- [`lib/proxy/request.ts`](../templates/lib/proxy/request.ts): `createProxyCache({ freshMs, load, maxStaleMs, retryMs })` returns a reader that keeps the loaded value in module memory, serves it stale while a background refresh runs (`event.waitUntil`), throttles retries after a failure, and returns `null` when nothing usable is cached (fail open).
 - [`lib/storyblok/links/request.ts`](../templates/lib/storyblok/links/request.ts): `getRoutableStorySlugs()` reads `/v2/cdn/links?version=published&per_page=1000` (paginated by the `total` header), keeps published non-folder entries that pass `isRoutableStorySlug`, and holds them in module memory: fresh for 60 s, then served stale while a background refresh runs (`event.waitUntil`), for at most 10 min; a cold instance awaits one fetch (2 s timeout). Any error returns `null` and the request goes through as before (fail open).
+- Shopify routes have the same problem: `/products/<handle>` and `/collections/<handle>` call `notFound()` inside `Suspense`. [`lib/shopify/operations/handles/server.ts`](../templates/lib/shopify/operations/handles/server.ts) pages `products(first: 250)` and `collections(first: 250)` by cursor with `@inContext` (handles only, one shared 2 s `AbortSignal`), and [`lib/shopify/handles/request.ts`](../templates/lib/shopify/handles/request.ts) caches both sets with `createProxyCache` (same 60 s / 10 min / 10 s) and maps a GET/HEAD path of exactly `/products/<h>` or `/collections/<h>` to a decoded, lowercased handle (Shopify resolves collection handles case-insensitively, so lowercasing never 404s a page that renders). Allow virtual handles with no Storefront equivalent (the template's `/collections/all`: export `ALL_PRODUCTS_HANDLE` from universal `lib/collections/index.ts` so Proxy does not import cached server code), and skip the check while `shopConfig.redirects.shopifyNotFound` is on, because `not-found.tsx` resolves Shopify URL redirects for renamed handles. `/products/<h>/opengraph-image` has two segments and is never checked; it renders the brand card for unknown handles.
 - [`lib/storyblok/request.ts`](../templates/lib/storyblok/request.ts): `getCatchAllStorySlug()` returns the slug only for GET/HEAD paths no other app route serves (keep `APP_ROUTE_PATTERNS` in sync with `app/`; skip static files, metadata images such as `/products/<handle>/opengraph-image`, and plugin rewrites such as BotID's UUID path). `isStoryblokPreviewRequest()` skips local dev, `/api/storyblok/draft`, any `_storyblok*` query param, and the draft-mode cookie `__prerender_bypass`, so unpublished stories still open in the Visual Editor.
 - In `proxy.ts`, after the site gate and Shopify's handlers, and only when the request is not rewritten to a Markdown mirror (those already answer 404 themselves):
 
@@ -101,15 +105,25 @@ async function isMissingStory(request: NextRequest, event: NextFetchEvent): Prom
   return slugs !== null && !slugs.has(normalizeStorySlug(slug));
 }
 
+// Shopify's not-found redirects run in app/not-found.tsx, so a renamed handle must still reach it.
+async function isMissingShopifyResource(request: NextRequest, event: NextFetchEvent): Promise<boolean> {
+  if (shopConfig.redirects.shopifyNotFound.isEnabled) return false;
+  const resource = getShopifyResourceHandle(request);
+  if (resource === null || isStoryblokPreviewRequest(request)) return false;
+  if (resource.kind === "collections" && resource.handle === ALL_PRODUCTS_HANDLE) return false;
+  const handles = await getRoutableShopifyHandles({ waitUntil: (promise) => event.waitUntil(promise) });
+  return handles !== null && !handles[resource.kind].has(resource.handle);
+}
+
 // in the request handler (proxy receives (request, event)):
-if (await isMissingStory(request, event)) {
+if ((await isMissingStory(request, event)) || (await isMissingShopifyResource(request, event))) {
   return NextResponse.rewrite(new URL(NOT_FOUND_PATH, request.url), { request: { headers }, status: 404 });
 }
 ```
 
-The rewrite renders the branded `not-found.tsx` (labels, `noindex`) with status `404`. Staleness: a newly published story can 404 for up to 60 s, and a newly unpublished one keeps `200` for up to 60 s; the webhook cannot purge Proxy memory. Run the gate first so locked visitors get `401`, never a 404 that reveals which pages exist. Shopify routes (`/products/<handle>`, `/collections/<handle>`) still stream a `200` shell for unknown handles; checking them would need a catalog lookup in Proxy.
+The rewrite renders the branded `not-found.tsx` (labels, `noindex`) with status `404`. Staleness: a newly published story can 404 for up to 60 s, and a newly unpublished one keeps `200` for up to 60 s; the webhook cannot purge Proxy memory. Run the gate first so locked visitors get `401`, never a 404 that reveals which pages exist. The same TTL applies to Shopify: a product newly published to the Headless channel can 404 for up to 60 s, and an archived or unpublished one keeps rendering the in-page 404 with `200` until the set refreshes. Archived products and those not on the Headless channel are absent from `products`, so they 404.
 
-Verify on a production build (`next start`; dev skips the check): known stories `200`, `/does-not-exist` and `/help/nope` `404` with the branded page, `/does-not-exist.md` `404`, `?_storyblok=1` or the draft cookie `200`.
+Verify on a production build (`next start`; dev skips the check): known stories `200`, `/does-not-exist` and `/help/nope` `404` with the branded page, `/does-not-exist.md` `404`, `?_storyblok=1` or the draft cookie `200`; a real product and collection `200`, `/products/nope` and `/collections/nope` `404` with the branded page, `/collections/all` `200`, `/products/nope.md` `404`, and a product's `opengraph-image` `200`.
 
 ## Visual Editor: bridge, HTTPS dev, draft route
 

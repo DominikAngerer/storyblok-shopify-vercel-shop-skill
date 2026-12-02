@@ -1,6 +1,7 @@
 // TEMPLATE (storyblok-shopify-vercel-shop skill): published, routable story slugs for proxy.ts, read from
 // Storyblok's CDN Links API. Proxy has no "use cache" scope (directives are not applied there), so the set
 // lives in module memory per instance with a short TTL and fails open. Wire-up: references/app-wiring.md.
+import { createProxyCache } from "@/lib/proxy/request";
 import { isRoutableStorySlug } from "@/lib/storyblok";
 import { accessToken, apiHost } from "@/lib/storyblok/server";
 
@@ -10,21 +11,8 @@ interface StoryblokLink {
   slug: string;
 }
 
-interface RoutableSlugCache {
-  fetchedAt: number;
-  slugs: Set<string>;
-}
-
-// Proxy has no "use cache" scope, so slugs live in module memory per instance; webhooks cannot purge it.
-const FRESH_MS = 60_000;
-const MAX_STALE_MS = 10 * 60_000;
-const RETRY_MS = 10_000;
 const FETCH_TIMEOUT_MS = 2_000;
 const PER_PAGE = 1000;
-
-let cache: RoutableSlugCache | undefined;
-let lastAttemptAt = 0;
-let refreshing: Promise<RoutableSlugCache | undefined> | undefined;
 
 export function normalizeStorySlug(fullSlug: string): string {
   return fullSlug.replace(/^\/+|\/+$/g, "").toLowerCase();
@@ -53,35 +41,10 @@ async function fetchRoutableStorySlugs(): Promise<Set<string>> {
   }
 }
 
-function refresh(now: number): Promise<RoutableSlugCache | undefined> {
-  lastAttemptAt = now;
-  refreshing ??= fetchRoutableStorySlugs()
-    .then((slugs) => (cache = { fetchedAt: Date.now(), slugs }))
-    .catch(() => undefined)
-    .finally(() => {
-      refreshing = undefined;
-    });
-  return refreshing;
-}
-
-// Published routable story slugs, or null when unknown so callers fail open; stale sets refresh in the background.
-export async function getRoutableStorySlugs({
-  now = Date.now(),
-  waitUntil,
-}: {
-  now?: number;
-  waitUntil: (promise: Promise<unknown>) => void;
-}): Promise<Set<string> | null> {
-  const age = cache ? now - cache.fetchedAt : Infinity;
-  if (age < FRESH_MS) return cache!.slugs;
-
-  if (!refreshing && now - lastAttemptAt < RETRY_MS) {
-    return age < MAX_STALE_MS ? cache!.slugs : null;
-  }
-  const pending = refresh(now);
-  if (age < MAX_STALE_MS) {
-    waitUntil(pending);
-    return cache!.slugs;
-  }
-  return (await pending)?.slugs ?? null;
-}
+// Published routable story slugs, or null when unknown so callers fail open.
+export const getRoutableStorySlugs = createProxyCache({
+  freshMs: 60_000,
+  load: fetchRoutableStorySlugs,
+  maxStaleMs: 10 * 60_000,
+  retryMs: 10_000,
+});
