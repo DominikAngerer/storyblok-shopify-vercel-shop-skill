@@ -33,6 +33,7 @@ Hard-won lessons from building a production Storyblok + headless Shopify storefr
 
 - **One `next` process per `.next` directory.** A `next build` while `next dev` runs (or two dev servers) corrupts the cache. Build in a separate `git worktree`.
 - **Never share `node_modules` between worktrees** (no symlinks): run `pnpm install` in each worktree, or builds resolve the wrong package copies.
+- **Markdown mirror route handlers must render at request time on Vercel.** A `GET` handler opted into on-demand prerendering with `generateStaticParams() { return [] }` runs two passes on first request; on Vercel the second pass can miss the `"use cache: remote"` entries the first just wrote, and the route returns 500 (`Unexpected cache miss after cache warming phase`, `used IO that was not cached`, or `"use cache" called after prerender ended`). It works locally, where the cache is in memory. Drop that `generateStaticParams` and start the handler with `await connection()`; keep the data reads in cached `get*` functions. vercel/shop's own `/md/products/[handle]` and `/md/collections/[handle]` use the same pattern; patch them too.
 - **This is a newer Next.js than model training data.** Read `node_modules/next/dist/docs/` before changing caching, routing, or draft mode; `cacheComponents` changes how `use cache`, `generateStaticParams`, and Suspense behave.
 - **Every env var is declared** in `.env.example` and `turbo.json` `globalEnv`, or Turborepo strict mode hides it on Vercel.
 

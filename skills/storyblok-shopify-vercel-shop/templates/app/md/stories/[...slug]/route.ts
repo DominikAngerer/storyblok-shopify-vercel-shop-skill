@@ -2,6 +2,8 @@
 // vercel/shop already serves /md, /md/products/*, /md/collections/*, /md/search and rewrites
 // `<path>.md` / `Accept: text/markdown` in proxy.ts via lib/markdown/representation. Route all other
 // paths to /md/stories<path> in getMarkdownPath (see references/markdown-mirrors.md).
+import { connection } from "next/server";
+
 import { markdownHeaders } from "@/lib/markdown/representation";
 import { storyToMarkdown } from "@/lib/markdown/storyblok";
 import { loadStoryProducts } from "@/lib/markdown/storyblok/server";
@@ -9,12 +11,9 @@ import { getShortcodeValuesFor } from "@/lib/shortcodes/server";
 import { isRoutableStorySlug } from "@/lib/storyblok";
 import { getStory } from "@/lib/storyblok/server";
 
-// Stored-output model: each story renders on demand and stays cached until its tag is invalidated.
-export function generateStaticParams(): Array<{ slug: string[] }> {
-  return [];
-}
-
+// Request-time on purpose (see references/gotchas.md): the data reads are cached individually.
 export async function GET(_request: Request, { params }: { params: Promise<{ slug: string[] }> }) {
+  await connection();
   const { slug } = await params;
   const fullSlug = slug.map(decodeURIComponent).join("/");
   const pathname = `/${fullSlug}`;
